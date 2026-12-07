@@ -23,6 +23,20 @@ interface MysqlConnectionSettings {
   user?: string;
   password?: string;
   database: string;
+  ssl?: {
+    minVersion: "TLSv1.2";
+    rejectUnauthorized: boolean;
+  };
+}
+
+function resolveSslOptions(hostname: string) {
+  const sslEnabled =
+    process.env.MYSQL_SSL === "true" ||
+    hostname.endsWith(".tidbcloud.com");
+
+  return sslEnabled
+    ? { minVersion: "TLSv1.2" as const, rejectUnauthorized: true }
+    : undefined;
 }
 
 function getMysqlSettings(): MysqlConnectionSettings {
@@ -35,7 +49,11 @@ function getMysqlSettings(): MysqlConnectionSettings {
         "DATABASE_URL must include a database name (e.g. mysql://user:pass@host:3306/todo_assignment)."
       );
     }
-    return { uri: databaseUrl, database };
+    return {
+      uri: databaseUrl,
+      database,
+      ssl: resolveSslOptions(parsed.hostname),
+    };
   }
 
   const host = process.env.MYSQL_HOST ?? "127.0.0.1";
@@ -51,25 +69,34 @@ function getMysqlSettings(): MysqlConnectionSettings {
     );
   }
 
-  return { host, port, user, password, database };
+  return {
+    host,
+    port,
+    user,
+    password,
+    database,
+    ssl: resolveSslOptions(host),
+  };
 }
 
 async function ensureDatabaseExists(
   settings: MysqlConnectionSettings
 ): Promise<void> {
   const bootstrapConnection = settings.uri
-    ? await mysql.createConnection(
-        (() => {
+    ? await mysql.createConnection({
+        uri: (() => {
           const urlWithoutDb = new URL(settings.uri);
           urlWithoutDb.pathname = "/";
           return urlWithoutDb.toString();
-        })()
-      )
+        })(),
+        ssl: settings.ssl,
+      })
     : await mysql.createConnection({
         host: settings.host,
         port: settings.port,
         user: settings.user,
         password: settings.password,
+        ssl: settings.ssl,
       });
 
   try {
@@ -85,6 +112,7 @@ function createMysqlPool(settings: MysqlConnectionSettings): Pool {
   if (settings.uri) {
     return mysql.createPool({
       uri: settings.uri,
+      ssl: settings.ssl,
       waitForConnections: true,
       connectionLimit: 10,
       queueLimit: 0,
@@ -97,6 +125,7 @@ function createMysqlPool(settings: MysqlConnectionSettings): Pool {
     user: settings.user,
     password: settings.password,
     database: settings.database,
+    ssl: settings.ssl,
     waitForConnections: true,
     connectionLimit: 10,
     queueLimit: 0,
